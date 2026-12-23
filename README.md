@@ -53,3 +53,7 @@ Audio files are only ever read, never changed, and nothing is uploaded. While a 
 
 - The line under the title says whether the graphics card or the processor is in use, and why if it is the processor. If it should be the card, update the NVIDIA driver first.
 - `av` is pinned because version 19 does not work with faster-whisper 1.2.1.
+
+## License
+
+[MIT](LICENSE)
