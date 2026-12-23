@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+models/
+words.txt
+*.lnk
+# Voice messages and transcripts are private.
+*.ogg
+*.opus
+*.mp3
+*.m4a
+*.wav
+*.txt
+!requirements.txt
