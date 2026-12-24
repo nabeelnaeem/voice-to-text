@@ -3,12 +3,14 @@ import ctypes
 import html
 import os
 import queue
+import re
 import sys
 import tempfile
 import threading
 import wave
 import winsound
 from datetime import datetime
+from itertools import groupby
 from pathlib import Path
 
 # pythonw has no console, and some libraries fail when these are None.
@@ -18,9 +20,9 @@ if sys.stderr is None:
     sys.stderr = open(os.devnull, "w")
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit,
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
     QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -48,6 +50,8 @@ QPushButton:hover { background: #353a47; }
 QPushButton:focus { border-color: #6ea8fe; }
 QPushButton:disabled { color: #626875; background: #1f222a; }
 QPlainTextEdit { background: #1f222a; border: 1px solid #2f343f; border-radius: 8px; padding: 6px; }
+QLineEdit { background: #1f222a; border: 1px solid #2f343f; border-radius: 6px; padding: 7px 10px; }
+QLineEdit:focus { border-color: #6ea8fe; }
 QProgressBar { background: #2a2e38; border: none; border-radius: 2px; }
 QProgressBar::chunk { background: #6ea8fe; border-radius: 2px; }
 QScrollArea { border: none; }
@@ -194,6 +198,7 @@ class Card(QFrame):
         self.audio = None
         self.playing = False
         self.parts = None
+        self.highlighted = []
         self.finished = False
         self.seconds = None
         self.state = "Waiting"
@@ -264,14 +269,40 @@ class Card(QFrame):
 
     def show_result(self, parts):
         self.parts = parts
+        self.finish(self.body_html([]) or "<i>No speech found.</i>", "")
+        self.copy_button.setEnabled(bool(parts))
+
+    def body_html(self, keywords):
+        """The text as links, one per part, with the keywords highlighted."""
+        text = self.text()
+        marked = set()
+        for keyword in keywords:
+            for match in re.finditer(re.escape(keyword), text, re.IGNORECASE):
+                marked.update(range(*match.span()))
         pieces = []
-        for index, part in enumerate(parts):
+        position = 0
+        for index, part in enumerate(self.parts):
             look = "color:#f0b45a; text-decoration:underline" if part.unsure else "color:#e4e6eb; text-decoration:none"
             words = part.text.lstrip()
+            position += len(part.text) - len(words)
+            inner = ""
+            for is_marked, group in groupby(range(position, position + len(words)), marked.__contains__):
+                run = html.escape("".join(text[at] for at in group))
+                inner += f'<span style="background-color:#2f5fae; color:#ffffff;">{run}</span>' if is_marked else run
+            position += len(words)
             space = " " if words != part.text else ""
-            pieces.append(f'{space}<a href="{index}" style="{look};">{html.escape(words)}</a>')
-        self.finish("".join(pieces) or "<i>No speech found.</i>", "")
-        self.copy_button.setEnabled(bool(parts))
+            pieces.append(f'{space}<a href="{index}" style="{look};">{inner}</a>')
+        return "".join(pieces)
+
+    def search(self, keywords):
+        """Show this row only if its text has every keyword."""
+        text = self.text()
+        found = all(re.search(re.escape(keyword), text, re.IGNORECASE) for keyword in keywords)
+        if self.parts and self.highlighted != (keywords if found else []):
+            self.highlighted = keywords if found else []
+            self.body.setText(self.body_html(self.highlighted))
+        self.setVisible(found)
+        return found
 
     def show_error(self, message):
         self.finish(f'<span style="color:#f28b82;">Could not turn this file into text. {html.escape(message)}</span>', "Failed")
@@ -311,6 +342,13 @@ class Window(QWidget):
         for widget in (self.copy_all, self.save, self.clear):
             buttons.addWidget(widget)
 
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search messages (Ctrl+F)")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.refresh)
+        QShortcut(QKeySequence.Find, self, lambda: (self.search.setFocus(), self.search.selectAll()))
+        QShortcut(QKeySequence(Qt.Key_Escape), self.search, self.search.clear, context=Qt.WidgetShortcut)
+
         holder = QWidget()
         self.list = QVBoxLayout(holder)
         self.list.setContentsMargins(0, 0, 6, 0)
@@ -327,6 +365,7 @@ class Window(QWidget):
         left.addWidget(self.status)
         left.addWidget(self.drop)
         left.addLayout(buttons)
+        left.addWidget(self.search)
         left.addWidget(self.note)
         left.addWidget(scroll, 1)
 
@@ -361,7 +400,7 @@ class Window(QWidget):
         self.worker.audio_ready.connect(lambda card, audio: card.set_audio(audio))
         self.worker.done.connect(self.card_done)
         self.worker.failed.connect(self.card_failed)
-        self.refresh_buttons()
+        self.refresh()
 
     # Status and model download
 
@@ -435,7 +474,9 @@ class Window(QWidget):
         for index, card in enumerate(self.cards):
             if self.list.indexOf(card) != index:
                 self.list.insertWidget(index, card)
-        self.refresh_buttons()
+        self.refresh()
+        if new:
+            self.search.clear()
         if not audio:
             self.note.setText("No ogg, opus, mp3, m4a or wav files found there.")
         elif not new:
@@ -445,19 +486,25 @@ class Window(QWidget):
 
     def card_done(self, card, parts):
         card.show_result(parts)
-        self.refresh_buttons()
+        self.refresh()
 
     def card_failed(self, card, message):
         card.show_error(message)
-        self.refresh_buttons()
+        self.refresh()
 
-    def refresh_buttons(self):
+    def refresh(self):
         finished = sum(card.finished for card in self.cards)
         has_text = any(card.parts for card in self.cards)
         self.copy_all.setEnabled(has_text)
         self.save.setEnabled(has_text)
         self.clear.setEnabled(bool(self.cards) and finished == len(self.cards))
-        if self.cards:
+        keywords = self.search.text().split()
+        matches = sum([card.search(keywords) for card in self.cards])
+        if self.playing and self.playing[0].isHidden():
+            self.stop()
+        if self.cards and keywords:
+            self.note.setText(f"{matches} of {len(self.cards)} messages match.")
+        elif self.cards:
             unsure = any(part.unsure for card in self.cards for part in card.parts or [])
             self.note.setText(f"{finished} of {len(self.cards)} done."
                               + (" Click a row to hear it all, or a sentence to hear it from there." if finished else "")
@@ -487,8 +534,9 @@ class Window(QWidget):
             self.list.removeWidget(card)
             card.deleteLater()
         self.cards = []
+        self.search.clear()
         self.note.clear()
-        self.refresh_buttons()
+        self.refresh()
 
     def save_words(self, text):
         self.worker.words = split_words(text)
