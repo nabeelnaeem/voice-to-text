@@ -4,6 +4,7 @@ A small Windows app that turns voice messages into text on your own PC, using [f
 
 - Drag and drop files or a folder, sorted oldest first
 - Click a row or a sentence to hear it
+- Search the messages by keyword
 - Words Whisper was unsure about are marked in orange
 - Your own list of names and words as spelling hints
 - Copy one message, copy all, or save as .txt
@@ -35,7 +36,8 @@ If you move the folder, run `setup.bat` again.
 
 1. Drop in audio files or a folder (ogg, opus, mp3, m4a, wav). A folder adds the files directly inside it, not in its subfolders.
 2. Click a row to hear the whole message, or a sentence to hear it from there. Click again to stop.
-3. Use **Copy**, **Copy all** or **Save as .txt** to take the text elsewhere.
+3. Type in the search box (Ctrl+F) to show only messages with those words. With several words, a message must have all of them. Esc clears it.
+4. Use **Copy**, **Copy all** or **Save as .txt** to take the text elsewhere. **Copy all** and **Save as .txt** always include every message, even during a search.
 
 **Orange underlined words** are ones Whisper was unsure about. Playback starts a second before them. Treat them as hints: a marked word can be right, and a wrong word can go unmarked.
 
